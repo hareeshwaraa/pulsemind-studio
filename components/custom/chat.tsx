@@ -4,13 +4,15 @@ import { Attachment, Message } from 'ai';
 import { useChat } from 'ai/react';
 import { AnimatePresence } from 'framer-motion';
 import { useState } from 'react';
+import { toast } from 'sonner';
 import useSWR, { useSWRConfig } from 'swr';
-import { useWindowSize } from 'usehooks-ts';
+import { useLocalStorage, useWindowSize } from 'usehooks-ts';
 
 import { ChatHeader } from '@/components/custom/chat-header';
 import { PreviewMessage, ThinkingMessage } from '@/components/custom/message';
 import { useScrollToBottom } from '@/components/custom/use-scroll-to-bottom';
 import { Database } from '@/lib/supabase/types';
+import { formatChatAsMarkdown } from '@/lib/tools';
 import { fetcher } from '@/lib/utils';
 
 import { Block, UIBlock } from './block';
@@ -24,12 +26,18 @@ export function Chat({
   id,
   initialMessages,
   selectedModelId,
+  selectedPersonaId,
 }: {
   id: string;
   initialMessages: Array<Message>;
   selectedModelId: string;
+  selectedPersonaId: string;
 }) {
   const { mutate } = useSWRConfig();
+  const [customInstructions, setCustomInstructions] = useLocalStorage(
+    'pulsemind-custom-instructions',
+    ''
+  );
 
   const {
     messages,
@@ -42,7 +50,12 @@ export function Chat({
     stop,
     data: streamingData,
   } = useChat({
-    body: { id, modelId: selectedModelId },
+    body: {
+      id,
+      modelId: selectedModelId,
+      personaId: selectedPersonaId,
+      customInstructions,
+    },
     initialMessages,
     onFinish: () => {
       mutate('/api/history');
@@ -76,12 +89,34 @@ export function Chat({
 
   const [attachments, setAttachments] = useState<Array<Attachment>>([]);
 
-  console.log(messages);
+  const handleExportMarkdown = () => {
+    const markdown = formatChatAsMarkdown(
+      messages.map((m) => ({ role: m.role, content: m.content })),
+      `PulseMind Chat (${id.slice(0, 8)})`
+    );
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `pulsemind-chat-${id.slice(0, 8)}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast.success('Conversation exported as Markdown');
+  };
 
   return (
     <>
       <div className="flex flex-col min-w-0 h-dvh bg-background">
-        <ChatHeader selectedModelId={selectedModelId} />
+        <ChatHeader
+          selectedModelId={selectedModelId}
+          selectedPersonaId={selectedPersonaId}
+          customInstructions={customInstructions}
+          onSaveCustomInstructions={setCustomInstructions}
+          onExportMarkdown={handleExportMarkdown}
+          hasMessages={messages.length > 0}
+        />
         <div
           ref={messagesContainerRef}
           className="flex flex-col min-w-0 gap-6 flex-1 overflow-y-scroll pt-4"

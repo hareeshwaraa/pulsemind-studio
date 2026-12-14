@@ -19,19 +19,34 @@ import { sanitizeUIMessages } from '@/lib/utils';
 
 import { ArrowUpIcon, PaperclipIcon, StopIcon } from './icons';
 import { PreviewAttachment } from './preview-attachment';
+import { PromptTemplates } from './prompt-templates';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
 
 const suggestedActions = [
   {
-    title: 'What is the weather',
-    label: 'in San Francisco?',
-    action: 'What is the weather in San Francisco?',
+    title: 'Design an architecture spec',
+    label: 'in Canvas for a SaaS API',
+    action:
+      'Create a Canvas document detailing a scalable PostgreSQL + Next.js SaaS architecture with auth and rate limiting.',
   },
   {
-    title: 'Help me draft an essay',
-    label: 'about Silicon Valley',
-    action: 'Help me draft a short essay about Silicon Valley',
+    title: 'Evaluate a compound formula',
+    label: 'using exact math tools',
+    action:
+      'Use evaluateMath to calculate compound growth for 15000 * (1 + 0.08 / 12) ^ (12 * 5) and explain the result.',
+  },
+  {
+    title: 'Summarize a live webpage',
+    label: 'from a public URL',
+    action:
+      'Use fetchWebSummary on https://nextjs.org/docs and summarize the main highlights.',
+  },
+  {
+    title: 'Audit TypeScript code',
+    label: 'for edge cases and types',
+    action:
+      'Help me review a TypeScript API route for validation, error handling, and performance improvements.',
   },
 ];
 
@@ -307,6 +322,14 @@ export function MultimodalInput({
           <ArrowUpIcon size={14} />
         </Button>
       )}
+
+      <PromptTemplates
+        onSelectTemplate={(tpl) => {
+          setInput(tpl);
+          textareaRef.current?.focus();
+        }}
+        disabled={isLoading}
+      />
 
       <Button
         className="rounded-full p-1.5 h-fit absolute bottom-2 right-11 m-0.5 dark:border-zinc-700"

@@ -3,6 +3,7 @@
 import { Message } from 'ai';
 import cx from 'classnames';
 import { motion } from 'framer-motion';
+import { Calculator, Globe } from 'lucide-react';
 import { Dispatch, SetStateAction } from 'react';
 
 import { Vote } from '@/lib/supabase/types';
@@ -86,6 +87,40 @@ export const PreviewMessage = ({
                           block={block}
                           setBlock={setBlock}
                         />
+                      ) : toolName === 'evaluateMath' ? (
+                        <div className="rounded-xl border bg-muted/40 px-3.5 py-2.5 text-sm flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2 text-muted-foreground">
+                            <Calculator className="size-4 text-primary" />
+                            <code>{result?.expression}</code>
+                          </div>
+                          <span className="font-semibold text-foreground">
+                            {result?.error ? result.error : `= ${result?.result}`}
+                          </span>
+                        </div>
+                      ) : toolName === 'fetchWebSummary' ? (
+                        <div className="rounded-xl border bg-muted/40 p-3.5 text-sm flex flex-col gap-1">
+                          <div className="flex items-center gap-2 font-medium">
+                            <Globe className="size-4 text-primary shrink-0" />
+                            <span className="truncate">
+                              {result?.title || result?.url}
+                            </span>
+                          </div>
+                          {result?.description && (
+                            <p className="text-xs text-muted-foreground">
+                              {result.description}
+                            </p>
+                          )}
+                          {result?.error ? (
+                            <p className="text-xs text-destructive">
+                              {result.error}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-muted-foreground">
+                              Extracted {result?.wordCount ?? 0} words from{' '}
+                              {result?.url}
+                            </p>
+                          )}
+                        </div>
                       ) : (
                         <pre>{JSON.stringify(result, null, 2)}</pre>
                       )}
@@ -110,6 +145,16 @@ export const PreviewMessage = ({
                           type="request-suggestions"
                           args={args}
                         />
+                      ) : toolName === 'evaluateMath' ? (
+                        <div className="rounded-xl border bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground flex items-center gap-2">
+                          <Calculator className="size-3.5 animate-pulse" />
+                          <span>Evaluating {args?.expression}...</span>
+                        </div>
+                      ) : toolName === 'fetchWebSummary' ? (
+                        <div className="rounded-xl border bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground flex items-center gap-2">
+                          <Globe className="size-3.5 animate-pulse" />
+                          <span>Reading {args?.url}...</span>
+                        </div>
                       ) : null}
                     </div>
                   );
