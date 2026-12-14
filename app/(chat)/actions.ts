@@ -1,6 +1,6 @@
 'use server';
 
-import { CoreMessage, CoreUserMessage, generateText } from 'ai';
+import { CoreUserMessage, generateText } from 'ai';
 import { cookies } from 'next/headers';
 
 import { customModel } from '@/ai';
@@ -8,6 +8,11 @@ import { customModel } from '@/ai';
 export async function saveModelId(model: string) {
   const cookieStore = await cookies();
   cookieStore.set('model-id', model);
+}
+
+export async function savePersonaId(personaId: string) {
+  const cookieStore = await cookies();
+  cookieStore.set('persona-id', personaId);
 }
 
 export async function generateTitleFromUserMessage({
