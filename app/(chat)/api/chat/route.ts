@@ -10,17 +10,22 @@ import { z } from 'zod';
 
 import { customModel } from '@/ai';
 import { models } from '@/ai/models';
-import { blocksPrompt, regularPrompt, systemPrompt } from '@/ai/prompts';
-import { getChatById, getDocumentById, getSession } from '@/db/cached-queries';
+import { buildSystemPrompt } from '@/ai/prompts';
+import { getChatById, getDocumentById } from '@/db/cached-queries';
 import {
+  deleteChatById,
   saveChat,
   saveDocument,
   saveMessages,
   saveSuggestions,
-  deleteChatById,
 } from '@/db/mutations';
 import { createClient } from '@/lib/supabase/server';
 import { MessageRole } from '@/lib/supabase/types';
+import {
+  evaluateSafeMath,
+  extractWebPageSummary,
+  validatePublicHttpUrl,
+} from '@/lib/tools';
 import {
   generateUUID,
   getMostRecentUserMessage,
@@ -35,7 +40,9 @@ type AllowedTools =
   | 'createDocument'
   | 'updateDocument'
   | 'requestSuggestions'
-  | 'getWeather';
+  | 'getWeather'
+  | 'evaluateMath'
+  | 'fetchWebSummary';
 
 const blocksTools: AllowedTools[] = [
   'createDocument',
@@ -43,9 +50,13 @@ const blocksTools: AllowedTools[] = [
   'requestSuggestions',
 ];
 
-const weatherTools: AllowedTools[] = ['getWeather'];
+const utilityTools: AllowedTools[] = [
+  'getWeather',
+  'evaluateMath',
+  'fetchWebSummary',
+];
 
-const allTools: AllowedTools[] = [...blocksTools, ...weatherTools];
+const allTools: AllowedTools[] = [...blocksTools, ...utilityTools];
 
 async function getUser() {
   const supabase = await createClient();
@@ -61,16 +72,13 @@ async function getUser() {
   return user;
 }
 
-// Add helper function to format message content for database storage
 function formatMessageContent(message: CoreMessage): string {
-  // For user messages, store as plain text
   if (message.role === 'user') {
     return typeof message.content === 'string'
       ? message.content
       : JSON.stringify(message.content);
   }
 
-  // For tool messages, format as array of tool results
   if (message.role === 'tool') {
     return JSON.stringify(
       message.content.map((content) => ({
@@ -82,7 +90,6 @@ function formatMessageContent(message: CoreMessage): string {
     );
   }
 
-  // For assistant messages, format as array of text and tool calls
   if (message.role === 'assistant') {
     if (typeof message.content === 'string') {
       return JSON.stringify([{ type: 'text', text: message.content }]);
@@ -114,8 +121,15 @@ export async function POST(request: Request) {
     id,
     messages,
     modelId,
-  }: { id: string; messages: Array<Message>; modelId: string } =
-    await request.json();
+    personaId,
+    customInstructions,
+  }: {
+    id: string;
+    messages: Array<Message>;
+    modelId: string;
+    personaId?: string;
+    customInstructions?: string;
+  } = await request.json();
 
   const user = await getUser();
 
@@ -123,7 +137,7 @@ export async function POST(request: Request) {
     return new Response('Unauthorized', { status: 401 });
   }
 
-  const model = models.find((model) => model.id === modelId);
+  const model = models.find((m) => m.id === modelId);
 
   if (!model) {
     return new Response('Model not found', { status: 404 });
@@ -162,10 +176,14 @@ export async function POST(request: Request) {
     });
 
     const streamingData = new StreamData();
+    const resolvedSystemPrompt = buildSystemPrompt(
+      personaId,
+      customInstructions
+    );
 
     const result = await streamText({
       model: customModel(model.apiIdentifier),
-      system: systemPrompt,
+      system: resolvedSystemPrompt,
       messages: coreMessages,
       maxSteps: 5,
       experimental_activeTools: allTools,
@@ -181,25 +199,70 @@ export async function POST(request: Request) {
               `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m&hourly=temperature_2m&daily=sunrise,sunset&timezone=auto`
             );
 
-            const weatherData = await response.json();
-            return weatherData;
+            return response.json();
+          },
+        },
+        evaluateMath: {
+          description:
+            'Evaluate arithmetic or scientific math expressions deterministically (supports +, -, *, /, %, ^, sqrt, abs, round, floor, ceil, sin, cos, tan, log, ln, pi, e)',
+          parameters: z.object({
+            expression: z
+              .string()
+              .describe('Mathematical expression to evaluate'),
+          }),
+          execute: async ({ expression }) => {
+            return evaluateSafeMath(expression);
+          },
+        },
+        fetchWebSummary: {
+          description:
+            'Fetch and extract readable title, meta description, and text excerpt from a public http/https webpage URL for summarization',
+          parameters: z.object({
+            url: z.string().describe('Public http or https URL to inspect'),
+          }),
+          execute: async ({ url }) => {
+            try {
+              const safeUrl = validatePublicHttpUrl(url);
+              const response = await fetch(safeUrl.toString(), {
+                signal: AbortSignal.timeout(8000),
+                headers: {
+                  'User-Agent': 'PulseMindStudio/1.0',
+                },
+              });
+
+              if (!response.ok) {
+                return {
+                  url: safeUrl.toString(),
+                  error: `Failed to fetch URL (HTTP ${response.status})`,
+                };
+              }
+
+              const html = await response.text();
+              return extractWebPageSummary(html, safeUrl.toString());
+            } catch (error) {
+              return {
+                url,
+                error:
+                  error instanceof Error
+                    ? error.message
+                    : 'Unable to fetch webpage',
+              };
+            }
           },
         },
         createDocument: {
-          description: 'Create a document for a writing activity',
+          description: 'Create a document for a writing or coding activity',
           parameters: z.object({
             title: z.string(),
           }),
           execute: async ({ title }) => {
-            const id = generateUUID();
-            let draftText: string = '';
+            const docId = generateUUID();
+            let draftText = '';
 
-            // Stream UI updates immediately for better UX
-            streamingData.append({ type: 'id', content: id });
+            streamingData.append({ type: 'id', content: docId });
             streamingData.append({ type: 'title', content: title });
             streamingData.append({ type: 'clear', content: '' });
 
-            // Generate content
             const { fullStream } = await streamText({
               model: customModel(model.apiIdentifier),
               system:
@@ -208,11 +271,8 @@ export async function POST(request: Request) {
             });
 
             for await (const delta of fullStream) {
-              const { type } = delta;
-
-              if (type === 'text-delta') {
+              if (delta.type === 'text-delta') {
                 draftText += delta.textDelta;
-                // Stream content updates in real-time
                 streamingData.append({
                   type: 'text-delta',
                   content: delta.textDelta,
@@ -220,55 +280,11 @@ export async function POST(request: Request) {
               }
             }
 
-            // Try to save with retries
-            // let attempts = 0;
-            // const maxAttempts = 3;
-            // let savedId: string | null = null;
-
-            // while (attempts < maxAttempts && !savedId) {
-            //   try {
-            //     await saveDocument({
-            //       id,
-            //       title,
-            //       content: draftText,
-            //       userId: user.id,
-            //     });
-            //     savedId = id;
-            //     break;
-            //   } catch (error) {
-            //     attempts++;
-            //     if (attempts === maxAttempts) {
-            //       // If original ID fails, try with a new ID
-            //       const newId = generateUUID();
-            //       try {
-            //         await saveDocument({
-            //           id: newId,
-            //           title,
-            //           content: draftText,
-            //           userId: user.id,
-            //         });
-            //         // Update the ID in the UI
-            //         streamingData.append({ type: 'id', content: newId });
-            //         savedId = newId;
-            //       } catch (finalError) {
-            //         console.error('Final attempt failed:', finalError);
-            //         return {
-            //           error:
-            //             'Failed to create document after multiple attempts',
-            //         };
-            //       }
-            //     }
-            //     await new Promise((resolve) =>
-            //       setTimeout(resolve, 100 * attempts)
-            //     );
-            //   }
-            // }
-
             streamingData.append({ type: 'finish', content: '' });
 
             if (user && user.id) {
               await saveDocument({
-                id,
+                id: docId,
                 title,
                 content: draftText,
                 userId: user.id,
@@ -276,9 +292,10 @@ export async function POST(request: Request) {
             }
 
             return {
-              id,
+              id: docId,
               title,
-              content: `A document was created and is now visible to the user.`,
+              content:
+                'A document was created and is now visible to the user.',
             };
           },
         },
@@ -290,8 +307,8 @@ export async function POST(request: Request) {
               .string()
               .describe('The description of changes that need to be made'),
           }),
-          execute: async ({ id, description }) => {
-            const document = await getDocumentById(id);
+          execute: async ({ id: docId, description }) => {
+            const document = await getDocumentById(docId);
 
             if (!document) {
               return {
@@ -300,7 +317,7 @@ export async function POST(request: Request) {
             }
 
             const { content: currentContent } = document;
-            let draftText: string = '';
+            let draftText = '';
 
             streamingData.append({
               type: 'clear',
@@ -329,15 +346,11 @@ export async function POST(request: Request) {
             });
 
             for await (const delta of fullStream) {
-              const { type } = delta;
-
-              if (type === 'text-delta') {
-                const { textDelta } = delta;
-
-                draftText += textDelta;
+              if (delta.type === 'text-delta') {
+                draftText += delta.textDelta;
                 streamingData.append({
                   type: 'text-delta',
-                  content: textDelta,
+                  content: delta.textDelta,
                 });
               }
             }
@@ -346,7 +359,7 @@ export async function POST(request: Request) {
 
             if (user && user.id) {
               await saveDocument({
-                id,
+                id: docId,
                 title: document.title,
                 content: draftText,
                 userId: user.id,
@@ -354,7 +367,7 @@ export async function POST(request: Request) {
             }
 
             return {
-              id,
+              id: docId,
               title: document.title,
               content: 'The document has been updated successfully.',
             };
@@ -376,7 +389,7 @@ export async function POST(request: Request) {
               };
             }
 
-            let suggestions: Array<{
+            const suggestions: Array<{
               originalText: string;
               suggestedText: string;
               description: string;
@@ -388,7 +401,7 @@ export async function POST(request: Request) {
             const { elementStream } = await streamObject({
               model: customModel(model.apiIdentifier),
               system:
-                'You are a help writing assistant. Given a piece of writing, please offer suggestions to improve the piece of writing and describe the change. It is very important for the edits to contain full sentences instead of just words. Max 5 suggestions.',
+                'You are a helpful writing assistant. Given a piece of writing, please offer suggestions to improve it and describe the change. Return full sentences instead of single words. Max 5 suggestions.',
               prompt: document.content,
               output: 'array',
               schema: z.object({
@@ -408,7 +421,7 @@ export async function POST(request: Request) {
                 suggestedText: element.suggestedSentence,
                 description: element.description,
                 id: generateUUID(),
-                documentId: documentId,
+                documentId,
                 isResolved: false,
               };
 
@@ -432,19 +445,6 @@ export async function POST(request: Request) {
                 })),
               });
             }
-
-            // if (user && user.id) {
-            //   for (const suggestion of suggestions) {
-            //     await saveSuggestions({
-            //       documentId: suggestion.documentId,
-            //       documentCreatedAt: document.created_at,
-            //       originalText: suggestion.originalText,
-            //       suggestedText: suggestion.suggestedText,
-            //       description: suggestion.description,
-            //       userId: user.id,
-            //     });
-            //   }
-            // }
 
             return {
               id: documentId,
@@ -501,7 +501,6 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error('Error in chat route:', error);
     if (error instanceof Error && error.message === 'Chat ID already exists') {
-      // If chat already exists, just continue with the message saving
       await saveMessages({
         chatId: id,
         messages: [
@@ -515,7 +514,7 @@ export async function POST(request: Request) {
         ],
       });
     } else {
-      throw error; // Re-throw other errors
+      throw error;
     }
   }
 }
