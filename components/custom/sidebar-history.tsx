@@ -2,6 +2,7 @@
 
 import { User } from '@supabase/supabase-js';
 import { isToday, isYesterday, subMonths, subWeeks } from 'date-fns';
+import { Search } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -9,6 +10,7 @@ import { toast } from 'sonner';
 import useSWR from 'swr';
 
 import { MoreHorizontalIcon, TrashIcon } from '@/components/custom/icons';
+import { Input } from '@/components/ui/input';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -139,6 +141,7 @@ export function SidebarHistory({ user }: { user: User | undefined }) {
 
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const router = useRouter();
   const handleDelete = async () => {
     const deletePromise = fetch(`/api/chat?id=${deleteId}`, {
@@ -256,11 +259,39 @@ export function SidebarHistory({ user }: { user: User | undefined }) {
   return (
     <>
       <SidebarGroup>
+        <div className="px-2 pb-2">
+          <div className="relative">
+            <Search className="size-3.5 text-muted-foreground absolute left-2.5 top-2.5 pointer-events-none" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search chats..."
+              className="h-8 pl-8 text-xs bg-background"
+            />
+          </div>
+        </div>
         <SidebarGroupContent>
           <SidebarMenu>
             {history &&
               (() => {
-                const groupedChats = groupChatsByDate(history);
+                const normalizedQuery = searchQuery.trim().toLowerCase();
+                const filteredHistory = normalizedQuery
+                  ? history.filter((chat) =>
+                      (chat.title || 'New Chat')
+                        .toLowerCase()
+                        .includes(normalizedQuery)
+                    )
+                  : history;
+
+                if (filteredHistory.length === 0) {
+                  return (
+                    <div className="px-3 py-4 text-xs text-muted-foreground text-center">
+                      No matching conversations
+                    </div>
+                  );
+                }
+
+                const groupedChats = groupChatsByDate(filteredHistory);
 
                 return (
                   <>

@@ -1,6 +1,7 @@
 'use client';
 
 import { User } from '@supabase/supabase-js';
+import { Sparkles } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
 import { PlusIcon } from '@/components/custom/icons';
@@ -34,10 +35,14 @@ export function AppSidebar({ user }: { user: User | null }) {
                 router.push('/');
                 router.refresh();
               }}
-              className="flex flex-row gap-3 items-center"
+              className="flex flex-row gap-2 items-center px-2 py-1 hover:bg-muted rounded-md cursor-pointer"
             >
-              <span className="text-lg font-semibold px-2 hover:bg-muted rounded-md cursor-pointer">
-                Chatbot
+              <Sparkles className="size-4 text-primary" />
+              <span className="text-base font-semibold tracking-tight">
+                PulseMind
+              </span>
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-primary/10 text-primary">
+                Studio
               </span>
             </div>
             <BetterTooltip content="New Chat" align="start">

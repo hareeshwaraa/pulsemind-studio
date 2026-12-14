@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 
 import { DEFAULT_MODEL_NAME, models } from '@/ai/models';
+import { DEFAULT_PERSONA_ID, personas } from '@/ai/personas';
 import { Chat } from '@/components/custom/chat';
 import { generateUUID } from '@/lib/utils';
 
@@ -9,10 +10,15 @@ export default async function Page() {
 
   const cookieStore = await cookies();
   const modelIdFromCookie = cookieStore.get('model-id')?.value;
+  const personaIdFromCookie = cookieStore.get('persona-id')?.value;
 
   const selectedModelId =
     models.find((model) => model.id === modelIdFromCookie)?.id ||
     DEFAULT_MODEL_NAME;
+
+  const selectedPersonaId =
+    personas.find((persona) => persona.id === personaIdFromCookie)?.id ||
+    DEFAULT_PERSONA_ID;
 
   return (
     <Chat
@@ -20,6 +26,7 @@ export default async function Page() {
       id={id}
       initialMessages={[]}
       selectedModelId={selectedModelId}
+      selectedPersonaId={selectedPersonaId}
     />
   );
 }
